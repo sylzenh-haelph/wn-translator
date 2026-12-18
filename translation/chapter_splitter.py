@@ -9,6 +9,19 @@ from translation.epub_spine_classifier import (
 CHAPTER_TITLE_RE = re.compile(r"^(Chapter|Extra Chapter)\b", re.I)
 
 
+def _norm_title(text):
+    return re.sub(r"[^0-9a-z]+", "", (text or "").lower())
+
+
+def _is_continuation(marker_title, previous_title):
+    # Tanpa penanda bab: lanjutan. Dengan penanda: lanjutan kalau diawali judul bab sebelumnya (judul berulang).
+    if not previous_title:
+        return False
+    if not marker_title:
+        return True
+    return _norm_title(marker_title).startswith(_norm_title(previous_title))
+
+
 @dataclass
 class DocumentChapter:
     chapter_id: str
@@ -194,6 +207,17 @@ class DocumentChapterSplitter:
                     if CHAPTER_TITLE_RE.match(text):
                         title = text
                         break
+
+            # File lanjutan (tanpa heading) milik bab sebelumnya: judul berulang di atasnya
+            # atau tanpa penanda bab. Dulu jadi bab terpisah dengan judul dari isi.
+            if heading is None and chapters and _is_continuation(title, chapters[-1].title):
+                previous = chapters[-1]
+                previous_key = _norm_title(previous.title)
+                for paragraph in source_paragraphs:
+                    if previous_key and _norm_title(paragraph.text) == previous_key:
+                        continue
+                    previous.paragraphs.append(paragraph)
+                continue
 
             if not title:
                 # Bagian tanpa judul (mis. diary tanpa heading) diberi nama dari kalimat pertamanya,
