@@ -19,6 +19,7 @@ from ui.glossary_page import STYLE, glossary_page, save_glossary  # noqa: E402
 from translation.glossary import load_glossary  # noqa: E402
 from ui.job_notify import label as mode_label, send as send_notice  # noqa: E402
 
+SERVER_BOOT = datetime.now().isoformat()
 HOST = "127.0.0.1"
 PORT = 8765
 JOB = "wn_ui_job"
@@ -47,6 +48,7 @@ EXTRA_STYLE = """
 .wrap{position:relative}
 .lock{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:rgba(18,18,18,.8);border-radius:10px;cursor:pointer;color:var(--fg);font-weight:bold}
 button.flash{box-shadow:0 0 0 4px #f28b82}
+button.danger{background:#7a1f1f!important;color:#fff!important;border-color:#7a1f1f}
 button:disabled{opacity:.45;cursor:not-allowed}
 .seg{position:relative;display:flex;background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:4px;margin:6px 0}
 .seg input{position:absolute;opacity:0;pointer-events:none}
@@ -182,6 +184,17 @@ function trackScroll(){
   update();
 }
 trackScroll();
+(function reloadOnRestart(){
+  var boot=null;
+  function check(){
+    fetch('/version',{cache:'no-store'}).then(function(r){return r.text();}).then(function(v){
+      if(boot===null){boot=v;return;}
+      if(v!==boot){location.reload();}
+    }).catch(function(){});
+  }
+  check();
+  setInterval(check,5000);
+})();
 (function restoreState(){
   var saved=null;
   try{saved=JSON.parse(localStorage.getItem('wn:state')||'null');}catch(e){saved=null;}
@@ -569,7 +582,7 @@ def failed_block(rows, running, log_text):
 
 NON_STORY_TITLE = re.compile(
     r"\b(cover|sampul|title page|copyright|colou?r gallery|illustrations?|afterword|"
-    r"table of contents|contents|credits|map|about the author|translator'?s note|"
+    r"foreword|table of contents|contents|credits|map|about the author|translator'?s note|"
     r"author'?s note|promo|bonus)\b",
     re.IGNORECASE,
 )
@@ -752,6 +765,29 @@ def clean_output_name(value):
     if not OUTPUT_NAME.match(name) or name.startswith(".") or ".." in name or len(name) > 80:
         raise ValueError("nama file output hanya huruf, angka, spasi, _ - . ( ), maks 80 karakter")
     return name
+
+
+def delete_novel(input_path):
+    # Hapus file novel asli, folder progres dan cache, folder chapter, dan hasil yang memuat judulnya.
+    import shutil
+
+    if job_running():
+        raise RuntimeError("berhenti dulu sebelum menghapus novel")
+    stem = input_path.stem
+    title = novel_title_for(input_path) or stem
+    shutil.rmtree(project_for(input_path), ignore_errors=True)
+    shutil.rmtree(ROOT / "temp" / f"{stem}_chapters", ignore_errors=True)
+    (ROOT / "temp" / "repaired" / f"{stem}.epub").unlink(missing_ok=True)
+    marker = safe_title(title)
+    if len(marker) >= 8:
+        for leftover in (ROOT / "temp").glob("(ID*"):
+            if marker in leftover.name:
+                leftover.unlink(missing_ok=True)
+    input_path.unlink(missing_ok=True)
+    data = _load_sources()
+    data.pop(stem, None)
+    SOURCES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SOURCES_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def project_for(input_path):
@@ -1209,6 +1245,7 @@ def page(selected="", choice="", message="", fmt="epub", mode="translate", out_n
 <label class='switch'><input type='checkbox' name='retry_fresh' value='1'><span class='slider'></span><span>Terjemahkan ulang chapter yang dipilih (hapus progres lama)</span></label>
 <p class='muted'>Progres lama langsung dihapus, tanpa cadangan.</p>
 </div>
+<p><button type='submit' form='mainform' formaction='/delete-novel' class='danger' title='Menghapus file novel asli, progres, dan cache'>Hapus novel ini (permanen)</button></p>
 </details>
 {log_block}
 <section>
@@ -1317,6 +1354,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, ICON_SVG, "image/svg+xml")
         elif url.path == "/manifest.webmanifest":
             self._send(200, MANIFEST, "application/manifest+json; charset=utf-8")
+        elif url.path == "/version":
+            self._send(200, SERVER_BOOT, "text/plain; charset=utf-8")
         elif url.path == "/browse":
             self._send(200, browse_page(query.get("path", [""])[0]))
         elif url.path == "/glossary":
@@ -1351,6 +1390,17 @@ class Handler(BaseHTTPRequestHandler):
         mode = mode if mode in MODES else "translate"
         out_name = form.get("out_name", [""])[0]
         workers = 2 if form.get("workers", [""])[0] == "2" else 1
+
+        if self.path == "/delete-novel":
+            try:
+                input_path = safe_input(selected)
+                delete_novel(input_path)
+                msg = f"Novel {input_path.name} beserta progres dan cache-nya dihapus."
+                selected = ""
+            except (ValueError, RuntimeError, OSError) as exc:
+                msg = f"Gagal: {exc}"
+            self._redirect(state_location(selected, choice, fmt, mode, out_name, msg))
+            return
 
         if self.path == "/glossary/rename":
             try:
