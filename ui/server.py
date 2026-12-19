@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 from ui.glossary_page import STYLE, glossary_page, save_glossary  # noqa: E402
 from translation.glossary import load_glossary  # noqa: E402
 from ui.job_notify import label as mode_label, send as send_notice  # noqa: E402
+from press import press_rows  # noqa: E402
 
 SERVER_BOOT = datetime.now().isoformat()
 HOST = "127.0.0.1"
@@ -29,11 +30,12 @@ JOB_MODE = ROOT / "temp" / "ui_job_mode.txt"
 STATUS_TEXT = {"not_started": "belum mulai", "in_progress": "belum selesai", "completed": "selesai"}
 INPUT_SUFFIXES = {".epub", ".docx"}
 FORMATS = ("epub", "docx")
-MODES = ("translate", "scan")
-MODE_LABELS = (("translate", "Forge"), ("scan", "Radar"))
+MODES = ("translate", "scan", "press")
+MODE_LABELS = (("translate", "Forge"), ("scan", "Radar"), ("press", "Press"))
 HINTS = {
     "translate": "Menerjemahkan chapter yang dicentang, lalu membuat hasil penuh dalam format yang dipilih.",
     "scan": "Hanya mencari nama dan istilah untuk glosarium. Tidak membuat EPUB atau DOCX.",
+    "press": "Mengekspor bagian yang dipilih apa adanya: bab yang sudah diterjemahkan memakai terjemahannya, bagian lain teks asli.",
 }
 MIME = {
     "epub": "application/epub+zip",
@@ -58,6 +60,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .seg.duo .thumb{width:calc((100% - 8px)/2)}
 #m-translate:checked ~ .thumb{transform:translateX(0)}
 #m-scan:checked ~ .thumb{transform:translateX(100%)}
+#m-press:checked ~ .thumb{transform:translateX(200%)}
 #f-epub:checked ~ .thumb{transform:translateX(0)}
 #f-docx:checked ~ .thumb{transform:translateX(100%)}
 .bar{height:16px;border-radius:999px;background:var(--bg);border:1px solid var(--line);overflow:hidden}
@@ -222,7 +225,7 @@ function toStop(){
 function setMode(v){
   saveState();
   var out=document.getElementById('outsec');
-  if(out){out.style.display=(v==='scan')?'none':'';}
+  if(out){out.style.display=(v==='press')?'':'none';}
   var rf=document.getElementById('rfresh');
   if(rf){rf.style.display=(v==='translate')?'':'none';}
   var ws=document.getElementById('wsec');
@@ -874,7 +877,11 @@ def build_command(input_path, numbers, fmt, glossary_name, mode, stamp, out_name
     source = '"$WN_SRC"'
     glossary = quote(f"glossary/{glossary_name}")
     output_arg = quote("-")
-    if mode == "scan":
+    if mode == "press":
+        sections = ",".join(str(n) for n in sorted(numbers or []))
+        output_arg = quote(f"temp/(Press Converïse) {safe_title(novel_name)}_{stamp}.{fmt}")
+        args = f"-o {output_arg} --project-dir {project} --sections {quote(sections)}"
+    elif mode == "scan":
         args = f"--scan-glossary {glossary} --project-dir {project}"
     else:
         title = safe_title(novel_title(input_path.stem) or input_path.stem)
@@ -895,9 +902,10 @@ def build_command(input_path, numbers, fmt, glossary_name, mode, stamp, out_name
         "code=$(cat temp/ui_job_exit 2>/dev/null); "
         f"python -m ui.job_notify done {mode} \"$code\" {project} {quote(novel_name)} {output_arg} 2>/dev/null; "
     )
+    runner = "python -u -m press" if mode == "press" else "python -u main.py"
     return (
         f"cd {quote(str(ROOT))} && termux-wake-lock; rm -f temp/ui_job_exit; "
-        f"({prepare}{env}python -u main.py {source} {args}; echo $? > {exit_file}) "
+        f"({prepare}{env}{runner} {source} {args}; echo $? > {exit_file}) "
         f"2>&1 | tee -a {quote(str(JOB_LOG))}; "
         f"echo \"===== SELESAI · $(date '+%d-%m %H:%M') =====\" >> {quote(str(JOB_LOG))}; "
         + done_script
@@ -934,9 +942,11 @@ def start_job(input_path, numbers, fmt, glossary_name, mode, out_name="", worker
         raise ValueError("format output harus epub atau docx")
     if mode not in MODES:
         raise ValueError("mode tidak dikenal")
+    if mode == "press" and input_path.suffix.lower() != ".epub":
+        raise ValueError("mode Press saat ini hanya untuk EPUB")
     if workers not in (1, 2):
         raise ValueError("paralel hanya 1 atau 2")
-    if mode == "translate" and numbers is not None and (not numbers or min(numbers) < 1):
+    if mode in ("translate", "press") and numbers is not None and (not numbers or min(numbers) < 1):
         raise ValueError("pilih minimal satu chapter")
     name = clean_output_name(out_name)
     if job_running():
@@ -1092,15 +1102,18 @@ def page(selected="", choice="", message="", fmt="epub", mode="translate", out_n
     rename_style = "display:none" if is_new else ""
     stem = current.stem if current else ""
     input_param = url_quote(source_ref(current)) if current else ""
-    rows = (read_chapters(project_for(current)) or preview_chapters_safe(current, project_for(current))) if current else []
+    if current and mode == "press":
+        rows = press_rows(current, project_for(current), ROOT / "temp" / f"{stem}_chapters")
+    else:
+        rows = (read_chapters(project_for(current)) or preview_chapters_safe(current, project_for(current))) if current else []
     running = job_running()
     job_mode = JOB_MODE.read_text(encoding="utf-8").strip() if JOB_MODE.exists() else ""
     selection = load_selection(project_for(current)) if (current and running and job_mode == "translate") else None
     exports = files()
 
     book_title = (novel_title_for(current) or stem) if current else ""
-    matter_map = story_flags(rows, book_title)
-    rows = [r for r in rows if not matter_map[r["id"]]]
+    matter_map = {} if mode == "press" else story_flags(rows, book_title)
+    rows = [r for r in rows if mode == "press" or not matter_map[r["id"]]]
     cache_file = project_for(current) / "chunk_totals.json" if current else None
     totals = chunk_totals_safe(current, project_for(current)) if (current and (running or cache_file.exists())) else None
     table = ""
@@ -1204,7 +1217,7 @@ def page(selected="", choice="", message="", fmt="epub", mode="translate", out_n
         + (f"<ul>{listing}</ul>" if listing else "<p class='muted'>Belum ada file hasil.</p>")
         + "</section>"
     )
-    outsec_style = " style='display:none'" if mode == "scan" else ""
+    outsec_style = "" if mode == "press" else " style='display:none'"
     rf_hidden = "" if mode == "translate" else " style='display:none'"
     log_block = f'<details id="log"><summary>Log terbaru</summary>{render_log()}</details>'
     form_block = f"""<form method="post" action="/start" id="mainform">

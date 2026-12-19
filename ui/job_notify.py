@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-NAMES = {"translate": "Forge", "scan": "Radar"}
+NAMES = {"translate": "Forge", "scan": "Radar", "press": "Press"}
 
 
 def label(mode):
