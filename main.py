@@ -1242,7 +1242,7 @@ def write_scan_progress(project_dir: Path, **data):
     )
 
 
-def scan_glossary_file(input_path: Path, project_dir: Path, output: Path):
+def scan_glossary_file(input_path: Path, project_dir: Path, output: Path, chapter_numbers=None):
 
     config = load_config(project_dir=project_dir)
     if not config.research_enabled:
@@ -1269,7 +1269,12 @@ def scan_glossary_file(input_path: Path, project_dir: Path, output: Path):
     )
 
     # shortcut: bagian sangat pendek (sampul, daftar isi, promo) dilewati supaya tidak memakai panggilan riset
-    chapters = [chapter for chapter in DocumentChapterSplitter().split(document) if len(chapter.paragraphs) >= 10]
+    all_chapters = DocumentChapterSplitter().split(document)
+    chapters = [
+        chapter
+        for index, chapter in enumerate(all_chapters, start=1)
+        if (chapter_numbers is None or index in chapter_numbers) and len(chapter.paragraphs) >= 10
+    ]
     write_scan_progress(project_dir, total=len(chapters), done=0, current="", finished=False)
     found = []
     # shortcut: semua bagian ikut diriset, termasuk halaman non-cerita; penyaringan menyusul
@@ -1446,6 +1451,7 @@ def main():
             input_path,
             project_dir,
             Path(args.scan_glossary),
+            chapter_numbers=parse_chapter_list(args.chapter) if args.chapter else None,
         )
         return
 

@@ -882,7 +882,8 @@ def build_command(input_path, numbers, fmt, glossary_name, mode, stamp, out_name
         output_arg = quote(f"temp/(Press Converïse) {safe_title(novel_name)}_{stamp}.{fmt}")
         args = f"-o {output_arg} --project-dir {project} --sections {quote(sections)}"
     elif mode == "scan":
-        args = f"--scan-glossary {glossary} --project-dir {project}"
+        only = "" if numbers is None else " --chapter " + ",".join(str(n) for n in sorted(numbers))
+        args = f"--scan-glossary {glossary} --project-dir {project}{only}"
     else:
         title = safe_title(novel_title(input_path.stem) or input_path.stem)
         marker = "by" if (input_path.suffix.lower() == ".docx" and fmt == "epub") else "in"
@@ -946,7 +947,7 @@ def start_job(input_path, numbers, fmt, glossary_name, mode, out_name="", worker
         raise ValueError("mode Press saat ini hanya untuk EPUB")
     if workers not in (1, 2):
         raise ValueError("paralel hanya 1 atau 2")
-    if mode in ("translate", "press") and numbers is not None and (not numbers or min(numbers) < 1):
+    if mode in ("translate", "press", "scan") and numbers is not None and (not numbers or min(numbers) < 1):
         raise ValueError("pilih minimal satu chapter")
     name = clean_output_name(out_name)
     if job_running():
@@ -1228,7 +1229,7 @@ def page(selected="", choice="", message="", fmt="epub", mode="translate", out_n
 <p><a href='/browse?path=/storage/emulated/0/Download'>Jelajah novel di HP</a></p>
 <p class="muted">Arah terjemahan: hanya Inggris ke Indonesia. Novel bahasa lain belum didukung.</p>
 <label>Mode</label>
-<div class="seg duo">{mode_inputs}<span class="thumb"></span></div>
+<div class="seg">{mode_inputs}<span class="thumb"></span></div>
 <p class="muted" id="modehint">{html.escape(HINTS[mode])}</p>
 <div id='wsec'{rf_hidden}>
 <label class='switch'><input type='checkbox' name='workers' value='2'><span class='slider'></span><span>Paralel 2 chapter (lebih cepat, kuota bisa habis lebih cepat)</span></label>
